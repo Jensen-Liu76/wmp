@@ -1,0 +1,13 @@
+{
+ "checkpoint": "checkpoints/policy/df-smwm-c1-sigma04/policy.pt",
+ "world_model": "checkpoints/jepa/smwm-c3/model.pt",
+ "goals": "dataset/goals/scripted-val300-every80/goals.npz",
+ "config": "{\"candidates\":32,\"generate\":16,\"execute\":1,\"tau\":0.5,\"timeout\":64}",
+ "start_seed": 100000,
+ "scenes": 100,
+ "sample_seed": 0,
+ "horizon": 1795,
+ "gpus": "0",
+ "workers": 8,
+ "out": "results/diag1"
+}

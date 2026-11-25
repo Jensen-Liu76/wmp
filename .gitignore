@@ -23,3 +23,5 @@ latents-smwm-c3/
 smwm-c3*/
 df-smwm-c1-sigma04/
 onpolicy-*/
+results/diag1/*.npz
+results/diag1_scripted/*.npz

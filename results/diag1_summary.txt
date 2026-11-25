@@ -1,0 +1,69 @@
+
+== planner: 100 episodes, 207 hold events, mean max_placed 1.53
+tilt at lift (deg): median 7.6  p75 10.6  p90 15.5  >10deg 30%  >15deg 12%
+placement success by tilt at lift:
+   0- 5 deg: n=  53  success  52.8%
+   5-10 deg: n=  92  success  80.4%
+  10-15 deg: n=  38  success  78.9%
+  15-20 deg: n=  12  success  50.0%
+  20-90 deg: n=  12  success  50.0%
+  attempt at box 1: n=  97  median tilt 7.8  success 95%  | tilt<10: 96%  tilt>=10: 93%
+  attempt at box 2: n=  74  median tilt 6.4  success 51%  | tilt<10: 50%  tilt>=10: 55%
+  attempt at box 3: n=  28  median tilt 8.5  success 43%  | tilt<10: 44%  tilt>=10: 42%
+  attempt at box 4: n=   8  median tilt 4.6  success 25%  | tilt<10: 29%  tilt>=10: 0%
+  box height 5.5cm: n=134  median tilt 7.1  box-centre minus wrist z: median -4.5cm  (IQR -5.8..-4.4)
+  box height 8.5cm: n=73  median tilt 8.3  box-centre minus wrist z: median -6.6cm  (IQR -7.4..-6.2)
+  material blue: n=47  median tilt 6.7  success 57%
+  material orange: n=72  median tilt 7.2  success 71%
+  material purple: n=88  median tilt 7.9  success 75%
+
+== scripted: 100 episodes, 409 hold events, mean max_placed 4.00
+tilt at lift (deg): median 5.3  p75 7.7  p90 9.1  >10deg 5%  >15deg 1%
+placement success by tilt at lift:
+   0- 5 deg: n= 151  success  95.4%
+   5-10 deg: n= 236  success 100.0%
+  10-15 deg: n=  18  success 100.0%
+  15-20 deg: n=   1  success   0.0%
+  20-90 deg: n=   3  success  33.3%
+  attempt at box 1: n= 100  median tilt 7.7  success 100%  | tilt<10: 100%  tilt>=10: 100%
+  attempt at box 2: n= 103  median tilt 5.7  success 99%  | tilt<10: 100%  tilt>=10: 83%
+  attempt at box 3: n= 102  median tilt 5.0  success 98%  | tilt<10: 98%  tilt>=10: nan%
+  attempt at box 4: n= 104  median tilt 5.0  success 93%  | tilt<10: 95%  tilt>=10: 33%
+  box height 5.5cm: n=201  median tilt 5.7  box-centre minus wrist z: median -4.3cm  (IQR -6.4..-4.2)
+  box height 8.5cm: n=208  median tilt 5.0  box-centre minus wrist z: median -5.8cm  (IQR -7.6..-5.7)
+  material blue: n=135  median tilt 5.0  success 94%
+  material orange: n=134  median tilt 5.0  success 99%
+  material purple: n=140  median tilt 7.1  success 99%
+
+== detectability of tilt from the frame latent (ridge probe, 5-fold by scene)
+  baseline (box height, material, stack level only): corr 0.14  AUC tilt>10: 0.60  AUC tilt>15: 0.66
+  latent at lift block +0: corr(pred, true tilt) 0.48  AUC tilt>10: 0.71  AUC tilt>15: 0.79
+      same latent -> placement success: AUC 0.83
+  latent at lift block +2: corr(pred, true tilt) 0.50  AUC tilt>10: 0.69  AUC tilt>15: 0.75
+      same latent -> placement success: AUC 0.84
+  latent at lift block +5: corr(pred, true tilt) 0.46  AUC tilt>10: 0.73  AUC tilt>15: 0.73
+      same latent -> placement success: AUC 0.85
+
+#### failure breakdown (scripts_wmp/diag_failures.py)
+all hold events: n=207  placed 70%, dropped away from tower 23%, still in hand 7%, on table next to tower 0%
+attempts at box 2: n=74  placed 51%, dropped away from tower 35%, still in hand 12%, on table next to tower 1%
+attempts at box 3-4: n=36  dropped away from tower 56%, placed 39%, still in hand 6%
+tilt at release (last held block) vs success:
+  0-5: n=54 success 61%
+  5-10: n=40 success 70%
+  10-15: n=52 success 81%
+  15-20: n=33 success 82%
+  20-90: n=28 success 50%
+events with tilt<5 at lift: n=53  placed 53%, dropped away from tower 36%, still in hand 9%, on table next to tower 2%
+   median hold length (blocks) 33.0 vs all 34.0
+grasp events per stack level: {0: np.float64(1.03), 1: np.float64(1.17), 2: np.float64(1.08), 3: np.float64(1.0)}
+success AUC from stack level only: 0.75
+box2 attempts: success AUC from latent at lift+2 = 0.67  tilt>10 AUC = 0.74
+
+-- dropped-away events: state at the last held block (release) --
+n=48  release xy-dist to goal: median 4.7cm (p25 2.9, p75 25.1)
+  release height of box bottom above table: median 11.1cm (p25 6.8, p75 17.0)
+  final xy-dist to goal: median 14.7cm ; fell off table: 4%
+  hold length median 32 blocks vs placed 35
+  release dist buckets: <3cm 13, 3-6cm 14, 6-12cm 6, >12cm 15
+placed events: release xy-dist to goal median 1.0cm
