@@ -1,0 +1,6 @@
+paired episodes: 900 (300 scenes x 3 seeds)
+
+config                                                mean     s0    s2    s3    >=1   >=2   >=3     4  goal#  agent_s  diff vs base [95% CI]
+base candidates32_tau0.5                             1.500  1.580 1.443 1.477   86.1  45.3  15.6   3.0   10.1   103.6  
+candidates32_tau0.5_timeout48                        1.531  1.580 1.487 1.527   87.3  47.2  15.7   2.9   14.1   109.6  +0.031 [-0.004,+0.067]
+candidates32_tau0.5_timeout64                        1.567  1.640 1.487 1.573   88.3  49.4  15.3   3.6   13.0   109.4  +0.067 [+0.033,+0.100]
