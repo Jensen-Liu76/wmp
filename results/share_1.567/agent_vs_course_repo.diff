@@ -1,0 +1,86 @@
+diff --git a/assignment/training/planning/agent.py b/assignment/training/planning/agent.py
+index 8fe66f7..c5ac929 100644
+--- a/assignment/training/planning/agent.py
++++ b/assignment/training/planning/agent.py
+@@ -87,9 +87,22 @@ class GoalPlanningAgent(LatentPolicyAgent):
+     Call reset(goal_frames, init_frame, seed) per episode and step(frame) every STRIDE steps.
+     """
+ 
+-    def __init__(self, policy_path, device='cuda', candidates=16, tau=.25, **kwargs):
++    def __init__(self, policy_path, device='cuda', candidates=16, tau=.25, lookahead=0, agg='last', timeout=0,
++                 **kwargs):
++        """Extensions (defaults reproduce the original planner exactly):
++          lookahead: also score candidates against the next `lookahead` subgoals, using a
++                     normalized progress measure (see _progress) instead of raw distance to g_m.
++          agg:       how per-step progress along the predicted trajectory is reduced to one
++                     score: 'last' (final latent only), 'mean' (rewards getting there sooner),
++                     'max' (rewards passing through a subgoal at any point).
++          timeout:   if >0, force the subgoal index forward after `timeout` replanning steps
++                     (blocks of STRIDE control steps) without progress.
++        """
+         super().__init__(policy_path, device, **kwargs)
+         self.candidates, self.tau = candidates, tau
++        if agg not in ('last', 'mean', 'max'):
++            raise ValueError(f'unknown agg {agg!r}')
++        self.lookahead, self.agg, self.timeout = int(lookahead), agg, int(timeout)
+         self.goals = None
+ 
+     def reset(self, goal_frames=None, init_frame=None, seed=None):
+@@ -97,18 +110,39 @@ class GoalPlanningAgent(LatentPolicyAgent):
+             raise ValueError('init_frame is required with goal_frames')
+         super().reset(seed)
+         self.frames, self.executed, self.index = [], [], 0
++        self.since, self.skips = 0, 0
+         self.last_distance = self.goals = self.gap = None
+         if goal_frames is not None:
+             self.goals = self._encode(np.asarray(goal_frames))
+             prev = torch.cat([self._encode(np.asarray(init_frame)[None]), self.goals[:-1]])
+             self.gap = (self.goals-prev).square().sum(-1)
++            # Floor tiny gaps (robot nearly still between two subgoals) so normalized distances stay sane.
++            self.norm = self.gap.clamp_min(.25*self.gap.median())
+ 
+     def goal_index(self, z):
++        start = self.index
+         while self.index < len(self.goals)-1 and \
+                 (z-self.goals[self.index]).square().sum() < self.tau*self.gap[self.index]:
+             self.index += 1
++        if self.index != start:
++            self.since = 0
++        elif self.timeout and self.index < len(self.goals)-1:
++            self.since += 1
++            if self.since >= self.timeout:
++                self.index, self.since, self.skips = self.index+1, 0, self.skips+1
+         return self.index
+ 
++    def _progress(self, pred):
++        """Normalized subgoal progress of predicted latents pred (n, H, D) -> (n, H).
++
++        For subgoal g_{m+j}, progress_j = j + 1 - ||z - g_{m+j}||^2 / gap_{m+j}: it is ~0 at
++        g_{m-1}, 1 at g_m, 2 at g_{m+1}, ... The score is the max over j in 0..lookahead.
++        """
++        idx = torch.arange(self.index, self.index+self.lookahead+1, device=pred.device).clamp_max(len(self.goals)-1)
++        d = (pred[:, :, None]-self.goals[idx]).square().sum(-1)  # (n, H, L+1)
++        offset = (idx-self.index).float()
++        return (offset+1-d/self.norm[idx]).max(-1).values
++
+     @torch.no_grad()
+     def _encode(self, frames):
+         x = torch.from_numpy(np.ascontiguousarray(frames)).to(self.device)[:, None]
+@@ -138,8 +172,15 @@ class GoalPlanningAgent(LatentPolicyAgent):
+                 with self._autocast():
+                     pred = self.encoder.rollout(torch.stack(self.frames)[None].expand(n, -1, -1),
+                                                 self.encoder.action_encoder(acts), self.generate)
+-                self.last_distance = (pred[:, -1].float()-goal).square().sum(-1)
+-                best = int(self.last_distance.argmin())
++                if self.lookahead == 0 and self.agg == 'last':
++                    self.last_distance = (pred[:, -1].float()-goal).square().sum(-1)
++                    best = int(self.last_distance.argmin())
++                else:
++                    prog = self._progress(pred.float())
++                    score = prog[:, -1] if self.agg == 'last' else prog.mean(1) if self.agg == 'mean' \
++                        else prog.max(1).values
++                    self.last_distance = -score
++                    best = int(score.argmax())
+             raw = np.clip(blocks[best, :self.execute].cpu().numpy()*self.a_std+self.a_mean, -1, 1)
+             self.queue = list(raw.reshape(-1, STRIDE, RAW_ACTION_DIM))
+         block = self.queue.pop(0)
