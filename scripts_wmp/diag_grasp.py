@@ -39,7 +39,7 @@ def run(job):
     e = env.env
     n = len(e.object_ids)
     rest_z = np.array([e.data.xpos[b][2] for b in e.object_ids])
-    log = {k: [] for k in ('step', 'placed', 'count', 'goal_index', 'wrist', 'latent', 'tilt_deg', 'pos', 'hand', 'table')}
+    log = {k: [] for k in ('step', 'placed', 'count', 'goal_index', 'wrist', 'latent', 'tilt_deg', 'pos', 'hand', 'table', 'ftrue', 'fagent')}
     lifted_run = np.zeros(n, int)
     lift_frames, lift_meta = [], []
     info, t0 = {'placed': 0, 'count': 0}, time.time()
@@ -62,6 +62,8 @@ def run(job):
             log['goal_index'].append(agent.index); log['wrist'].append(e.data.qpos[e.qids[:3]].copy())
             log['latent'].append(agent.frames[-1].cpu().numpy().astype(np.float16))
             log['tilt_deg'].append(tilts); log['pos'].append(pos); log['hand'].append(hand); log['table'].append(table)
+            log['ftrue'].append(e.targets[3:].copy())  # analysis only
+            log['fagent'].append(agent.fingers.copy() if getattr(agent, 'fingers', None) is not None else np.zeros(22))
         _, _, terminated, truncated, info = env.step(block[step % STRIDE])
         if terminated or truncated:
             break
@@ -71,9 +73,10 @@ def run(job):
         rest_z=rest_z, size=np.array([s.size for s in spec]), material=np.array([s.material for s in spec]),
         lift_frames=np.asarray(lift_frames, np.uint8).reshape(-1, 128, 256, 3),
         lift_meta=np.asarray(lift_meta, np.float32).reshape(-1, 4),
-        final_placed=info['placed'], final_count=info['count'])
+        final_placed=info['placed'], final_count=info['count'],
+        trace=np.asarray(getattr(agent, 'trace', []), np.float32).reshape(-1, 5), vetoed=getattr(agent, 'vetoed', 0))
     env.close()
-    return dict(scene=seed, placed=int(info['placed']), seconds=round(time.time()-t0, 1), lifts=len(lift_meta))
+    return dict(scene=seed, placed=int(info['placed']), vetoed=int(getattr(agent, 'vetoed', 0)), seconds=round(time.time()-t0, 1), lifts=len(lift_meta))
 
 
 def main():
