@@ -89,7 +89,8 @@ class GoalPlanningAgent(LatentPolicyAgent):
 
     def __init__(self, policy_path, device='cuda', candidates=16, tau=.25, lookahead=0, agg='last', timeout=0,
                  gate=0, gate_q=.5, gate_open=.3, gate_hold=1., gate_patience=16, trace=False, wrist_w=0., wrist_decoder=None, commit=0.,
-                 refine=0, refine_elite=4, refine_n=None, refine_t=.3, elite_mean=0, skip_ahead=0, **kwargs):
+                 refine=0, refine_elite=4, refine_n=None, refine_t=.3, elite_mean=0, skip_ahead=0,
+                 temp=1., temp_frac=1., metric='l2', **kwargs):
         """Extensions (defaults reproduce the original planner exactly):
           lookahead: also score candidates against the next `lookahead` subgoals, using a
                      normalized progress measure (see _progress) instead of raw distance to g_m.
@@ -127,6 +128,10 @@ class GoalPlanningAgent(LatentPolicyAgent):
                      extra candidate (MPPI-like averaging of near-tied elites).
           skip_ahead: if 1, also advance the subgoal index while the current latent is closer to g_{m+1}
                      than to g_m in normalized distance (||z-g||^2 / gap), i.e. g_m was passed or skipped.
+          temp:      policy sampling temperature: the initial flow noise of a `temp_frac` share of the
+                     candidates is scaled by `temp` (<1 = closer to the policy's mode, less diverse).
+          metric:    'l2' (squared L2 in latent space) or 'std' (squared L2 of latents standardized by the
+                     policy's per-dimension z_std, so low-variance latent dimensions count more).
         """
         super().__init__(policy_path, device, **kwargs)
         self.candidates, self.tau = candidates, tau
@@ -140,6 +145,12 @@ class GoalPlanningAgent(LatentPolicyAgent):
         self.refine, self.refine_elite, self.refine_t = int(refine), int(refine_elite), float(refine_t)
         self.refine_n, self.elite_mean = int(refine_n or candidates), int(elite_mean)
         self.skip_ahead = int(skip_ahead)
+        self.temp, self.temp_frac = float(temp), float(temp_frac)
+        if metric not in ('l2', 'std'):
+            raise ValueError(f'unknown metric {metric!r}')
+        if metric != 'l2' and (self.lookahead or agg != 'last' or self.wrist_w):
+            raise ValueError('metric std needs lookahead=0, agg=last, wrist_w=0')
+        self.metric = metric
         if self.commit:
             if self.lookahead or agg != 'last':
                 raise ValueError('commit needs lookahead=0, agg=last (costs must be non-negative)')
@@ -221,8 +232,11 @@ class GoalPlanningAgent(LatentPolicyAgent):
         if not self.queue:
             pctx = [self.history[0]]*(self.policy.cfg.context-len(self.history))+self.history
             n = self.candidates
-            blocks = self.policy.sample(torch.stack(pctx)[None].expand(n, -1, -1), self.generate, self.n_steps,
-                                        self.lag, self.generator)
+            if self.temp == 1:
+                blocks = self.policy.sample(torch.stack(pctx)[None].expand(n, -1, -1), self.generate, self.n_steps,
+                                            self.lag, self.generator)
+            else:
+                blocks = self._sample_temp(torch.stack(pctx)[None].expand(n, -1, -1))
             best, pooled = 0, None
             if (self.refine or self.elite_mean) and n > 1:
                 blocks, pooled = self._refine_pool(torch.stack(pctx)[None], blocks, goal, z)
@@ -268,6 +282,8 @@ class GoalPlanningAgent(LatentPolicyAgent):
             pred = self.encoder.rollout(torch.stack(self.frames)[None].expand(n, -1, -1),
                                         self.encoder.action_encoder(acts), self.generate)
         if self.lookahead == 0 and self.agg == 'last':
+            if self.metric == 'std':
+                return ((pred[:, -1].float()-goal)/self.z_std).square().sum(-1)
             d = (pred[:, -1].float()-goal).square().sum(-1)
             if self.wrist_w:
                 d = d/self.norm[self.index]+self.wrist_w*self._wrist_cost(z, blocks)
@@ -275,6 +291,22 @@ class GoalPlanningAgent(LatentPolicyAgent):
         prog = self._progress(pred.float())
         score = prog[:, -1] if self.agg == 'last' else prog.mean(1) if self.agg == 'mean' else prog.max(1).values
         return -score
+
+    def _sample_temp(self, z):
+        """policy.sample (same Euler schedule) with the initial noise of a share of rows scaled by temp."""
+        h, pol = self.generate, self.policy
+        x = torch.randn(len(z), h, pol.cfg.action_dim, device=z.device, generator=self.generator)
+        k = int(round(self.temp_frac*len(z)))
+        x[:k] *= self.temp
+        offset = torch.arange(h, device=z.device)*self.lag
+        for s in range(self.n_steps+(h-1)*self.lag):
+            t_now = (1-(s-offset)/self.n_steps).clamp(0, 1)
+            t_next = (1-(s+1-offset)/self.n_steps).clamp(0, 1)
+            if not (t_now > t_next).any():
+                continue
+            v = pol(z, x, t_now.expand(len(z), h)).float()
+            x = x+(t_next-t_now)[None, :, None]*v
+        return x
 
     def _resample(self, pctx, parents):
         """Policy samples near `parents` (n, generate, A): noise to flow time refine_t, integrate back to 0."""
