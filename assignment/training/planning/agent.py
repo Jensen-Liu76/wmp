@@ -90,7 +90,7 @@ class GoalPlanningAgent(LatentPolicyAgent):
     def __init__(self, policy_path, device='cuda', candidates=16, tau=.25, lookahead=0, agg='last', timeout=0,
                  gate=0, gate_q=.5, gate_open=.3, gate_hold=1., gate_patience=16, trace=False, wrist_w=0., wrist_decoder=None, commit=0.,
                  refine=0, refine_elite=4, refine_n=None, refine_t=.3, elite_mean=0, skip_ahead=0,
-                 temp=1., temp_frac=1., metric='l2', unc_w=0., **kwargs):
+                 temp=1., temp_frac=1., metric='l2', unc_w=0., graphs=False, **kwargs):
         """Extensions (defaults reproduce the original planner exactly):
           lookahead: also score candidates against the next `lookahead` subgoals, using a
                      normalized progress measure (see _progress) instead of raw distance to g_m.
@@ -135,8 +135,13 @@ class GoalPlanningAgent(LatentPolicyAgent):
                      world-model uncertainty (predictions that depend strongly on context are less trusted).
           metric:    'l2' (squared L2 in latent space) or 'std' (squared L2 of latents standardized by the
                      policy's per-dimension z_std, so low-variance latent dimensions count more).
+          graphs:    speed-up only (ported from the teammate's tmin planner): replay the frame encoder, the
+                     policy denoising loop (lag=0) and the full-context world-model rollout as captured CUDA
+                     graphs. Same kernels and the same noise draws, much less CPU launch overhead; one graph
+                     is recorded per input shape (~1 s each, plus some GPU memory).
         """
         super().__init__(policy_path, device, **kwargs)
+        self.graphs, self._graph_cache = bool(graphs) and self._device_type == 'cuda', {}
         self.candidates, self.tau = candidates, tau
         if agg not in ('last', 'mean', 'max'):
             raise ValueError(f'unknown agg {agg!r}')
@@ -223,8 +228,85 @@ class GoalPlanningAgent(LatentPolicyAgent):
     @torch.no_grad()
     def _encode(self, frames):
         x = torch.from_numpy(np.ascontiguousarray(frames)).to(self.device)[:, None]
+        if getattr(self, 'graphs', False) and len(x) == 1:
+            return self._graphed('encode', self._enc, x)
         with self._autocast():
             return self.encoder.encode(x)[:, 0].float()
+
+    def _enc(self, x):
+        with self._amp():
+            return self.encoder.encode(x)[:, 0].float()
+
+    def _amp(self):
+        # Autocast's weight-cast cache must be off while capturing graphs; numerics are unchanged.
+        return torch.autocast('cuda', self._amp_dtype, cache_enabled=False) if self.graphs else self._autocast()
+
+    def _graphed(self, key, fn, *inputs):
+        """fn(*inputs), replayed from a CUDA graph captured on first use for this key and input shapes."""
+        if not self.graphs:
+            return fn(*inputs)
+        key = (key,)+tuple(tuple(x.shape) for x in inputs)
+        if key not in self._graph_cache:
+            static = [x.clone() for x in inputs]
+            side = torch.cuda.Stream()
+            side.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(side):
+                for _ in range(2):
+                    fn(*static)
+            torch.cuda.current_stream().wait_stream(side)
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph):
+                out = fn(*static)
+            self._graph_cache[key] = graph, static, out
+        graph, static, out = self._graph_cache[key]
+        for a, b in zip(static, inputs):
+            a.copy_(b)
+        graph.replay()
+        return out.clone()
+
+    @torch.no_grad()
+    def _sample(self, z):
+        """Candidate chunks (n, generate, A) from the policy for context z (n, C, D): policy.sample, or
+        _sample_temp when temp != 1; with graphs (lag=0), the same noise draw then a replayed Euler loop."""
+        if not self.graphs or self.lag:
+            if self.temp == 1:
+                return self.policy.sample(z, self.generate, self.n_steps, self.lag, self.generator)
+            return self._sample_temp(z)
+        x = torch.randn(len(z), self.generate, self.policy.cfg.action_dim, device=z.device, generator=self.generator)
+        if self.temp != 1:
+            x[:int(round(self.temp_frac*len(z)))] *= self.temp
+        return self._graphed('sample', self._denoise, z[:1].contiguous(), x)
+
+    def _denoise(self, z1, x):
+        """DFPolicy.sample after its noise draw, for lag=0 (no host sync); z1 (1, C, D) expanded over x."""
+        z, h = z1.expand(len(x), -1, -1), x.size(1)
+        offset = torch.arange(h, device=x.device)*0  # same float ops as policy.sample with lag=0
+        for s in range(self.n_steps):
+            t_now = (1-(s-offset)/self.n_steps).clamp(0, 1)
+            t_next = (1-(s+1-offset)/self.n_steps).clamp(0, 1)
+            v = self.policy(z, x, t_now.expand(len(z), h)).float()
+            x = x+(t_next-t_now)[None, :, None]*v
+        return x
+
+    def _rollout(self, blocks):
+        """Predicted latents (n, generate, D) of candidate chunks (n, generate, A) from the last C real frames."""
+        n = len(blocks)
+        # Pair the C-1 earlier context frames with the C-1 blocks executed after them,
+        # and the current frame with the n candidate chunks of length `generate`.
+        past = self.executed[len(self.executed)-len(self.frames)+1:] if len(self.frames) > 1 else []
+        if self.graphs and past and len(self.frames) == self.encoder.cfg.context:
+            return self._graphed('rollout', self._wm, torch.stack(self.frames)[None], torch.stack(past)[None],
+                                 blocks.contiguous())
+        acts = torch.cat([torch.stack(past)[None].expand(n, -1, -1), blocks], 1) if past else blocks
+        with self._autocast():
+            return self.encoder.rollout(torch.stack(self.frames)[None].expand(n, -1, -1),
+                                        self.encoder.action_encoder(acts), self.generate)
+
+    def _wm(self, frames1, past1, blocks):
+        n = len(blocks)
+        acts = torch.cat([past1.expand(n, -1, -1), blocks], 1)
+        with self._amp():
+            return self.encoder.rollout(frames1.expand(n, -1, -1), self.encoder.action_encoder(acts), self.generate)
 
     @torch.no_grad()
     def step(self, frame):
@@ -238,11 +320,7 @@ class GoalPlanningAgent(LatentPolicyAgent):
         if not self.queue:
             pctx = [self.history[0]]*(self.policy.cfg.context-len(self.history))+self.history
             n = self.candidates
-            if self.temp == 1:
-                blocks = self.policy.sample(torch.stack(pctx)[None].expand(n, -1, -1), self.generate, self.n_steps,
-                                            self.lag, self.generator)
-            else:
-                blocks = self._sample_temp(torch.stack(pctx)[None].expand(n, -1, -1))
+            blocks = self._sample(torch.stack(pctx)[None].expand(n, -1, -1))
             best, pooled = 0, None
             if (self.refine or self.elite_mean) and n > 1:
                 blocks, pooled = self._refine_pool(torch.stack(pctx)[None], blocks, goal, z)
@@ -280,13 +358,7 @@ class GoalPlanningAgent(LatentPolicyAgent):
     def _score(self, blocks, goal, z):
         """Cost of each candidate chunk (n, generate, A) under the world model (lower is better)."""
         n = len(blocks)
-        # Pair the C-1 earlier context frames with the C-1 blocks executed after them,
-        # and the current frame with the n candidate chunks of length `generate`.
-        past = self.executed[len(self.executed)-len(self.frames)+1:] if len(self.frames) > 1 else []
-        acts = torch.cat([torch.stack(past)[None].expand(n, -1, -1), blocks], 1) if past else blocks
-        with self._autocast():
-            pred = self.encoder.rollout(torch.stack(self.frames)[None].expand(n, -1, -1),
-                                        self.encoder.action_encoder(acts), self.generate)
+        pred = self._rollout(blocks)
         if self.lookahead == 0 and self.agg == 'last':
             if self.metric == 'std':
                 return ((pred[:, -1].float()-goal)/self.z_std).square().sum(-1)
