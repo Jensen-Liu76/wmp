@@ -8,7 +8,7 @@ def load(d):
     runs = defaultdict(dict)  # tag -> {(scene, sample): episode}
     for f in glob.glob(d + "/*.json"):
         r = json.load(open(f))
-        tag = re.search(r"\.goal\.([^.]+(?:\.[0-9]+)?[^.]*)\.val", f).group(1)
+        tag = re.search(r"\.goal\.([^.]+(?:\.[0-9]+[^.]*)*)\.val", f).group(1)
         for e in r["episodes"]:
             runs[tag][(e["scene_seed"], r["sample_seed"])] = e
     return runs
