@@ -53,7 +53,10 @@ def init_worker(counter, gpus):
         counter.value += 1
     gpu = gpus[rank % len(gpus)]
     os.environ['MUJOCO_GL'] = 'egl'
-    os.environ['MUJOCO_EGL_DEVICE_ID'] = str(gpu)
+    # EGL can enumerate GPUs in a different order than CUDA (on athena EGL 0 = CUDA 1).
+    # WMP_EGL_DEVICE_MAP="cuda=egl,..." overrides the render device; default: same index.
+    egl_map = dict(kv.split('=') for kv in os.environ.get('WMP_EGL_DEVICE_MAP', '').split(',') if kv)
+    os.environ['MUJOCO_EGL_DEVICE_ID'] = egl_map.get(str(gpu), str(gpu))
     os.environ['CUDA_VISIBLE_DEVICES'] = str(gpu)
     import torch
     torch.set_num_threads(1)
