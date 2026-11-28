@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Launch one evaluation job on athena GPU 1 in tmux session rsi-NAME, on a frozen copy of the code.
 # usage: scripts_wmp/rsi/launch.sh NAME SPLIT WORKERS CONFIG_JSON [CONFIG_JSON ...]
-#   SPLIT: search  = val scenes 1-100   (start seed 100000, n100)  -> screening
+#   SPLIT: smoke   = val scenes 1-2 (quick crash/timing test)
+#          search  = val scenes 1-100   (start seed 100000, n100)  -> screening
 #          holdout = val scenes 101-300 (start seed 101086, n200)  -> confirmation only
 # Output: results/rsi/NAME/{*.json, log (ends with EVAL_EXIT=), configs.txt, code.txt, code.diff, src/}
 set -e
 source /data/sanupam/online-VLA-rl/liu76/wm/env.sh
 NAME=$1 SPLIT=$2 W=$3; shift 3
-case $SPLIT in search) S=100000 N=100;; holdout) S=101086 N=200;; *) echo "bad split $SPLIT"; exit 1;; esac
+case $SPLIT in smoke) S=100000 N=2;; search) S=100000 N=100;; holdout) S=101086 N=200;; *) echo "bad split $SPLIT"; exit 1;; esac
 [ $# -ge 1 ] || { echo "need at least one config"; exit 1; }
 for c in "$@"; do python -c 'import json,sys; json.loads(sys.argv[1])' "$c" || { echo "bad JSON: $c"; exit 1; }; done
 # GPU etiquette: never share GPU 1 with someone else's job
