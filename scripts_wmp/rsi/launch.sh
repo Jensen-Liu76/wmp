@@ -17,6 +17,8 @@ for p in $(nvidia-smi -i 1 --query-compute-apps=pid --format=csv,noheader); do
   u=$(ps -o user= -p "$p" 2>/dev/null | tr -d ' '); [ -n "$u" ] && [ "$u" != liu76 ] && others="$others $p($u)"
 done
 [ -z "$others" ] || { echo "GPU 1 busy:$others"; exit 2; }
+avail=$(free -g | awk '/Mem/{print $7}')
+[ "$avail" -ge $((3*W+10)) ] || { echo "only ${avail} GB RAM available, need $((3*W+10)) for $W workers"; exit 3; }
 tmux has-session -t "rsi-$NAME" 2>/dev/null && { echo "session rsi-$NAME exists"; exit 1; }
 REPO=$PWD OUT=$PWD/results/rsi/$NAME
 [ -e "$OUT" ] && { echo "$OUT exists"; exit 1; }
