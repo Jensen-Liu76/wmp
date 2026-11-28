@@ -88,7 +88,7 @@ class GoalPlanningAgent(LatentPolicyAgent):
     """
 
     def __init__(self, policy_path, device='cuda', candidates=16, tau=.25, lookahead=0, agg='last', timeout=0,
-                 **kwargs):
+                 gate=0, gate_q=.5, gate_open=.3, gate_hold=1., gate_patience=16, trace=False, wrist_w=0., wrist_decoder=None, **kwargs):
         """Extensions (defaults reproduce the original planner exactly):
           lookahead: also score candidates against the next `lookahead` subgoals, using a
                      normalized progress measure (see _progress) instead of raw distance to g_m.
@@ -97,12 +97,37 @@ class GoalPlanningAgent(LatentPolicyAgent):
                      'max' (rewards passing through a subgoal at any point).
           timeout:   if >0, force the subgoal index forward after `timeout` replanning steps
                      (blocks of STRIDE control steps) without progress.
+          gate:      if 1, veto candidates that open the hand while it is holding something,
+                     unless at least `gate_q` of all candidates open too (policy consensus) or
+                     `gate_patience` consecutive replans were already vetoed. The planner tracks
+                     its own commanded finger targets exactly as the env applies them (start at
+                     the robot's open pose, add action*scale, clip to the joint limits; robot
+                     constants only, no scene state). "Holding" = targets are more than
+                     `gate_hold` rad (L2) from the open pose; a candidate "opens" if its first
+                     executed block brings the targets more than `gate_open` rad closer to it.
+          trace:     record per-replan gate statistics in self.trace (for diagnostics).
+          wrist_w:   if >0, add a wrist-geometry term to the candidate cost:
+                       cost = ||z_hat - g_m||^2 / gap_m + wrist_w * ||w_end - w(g_m)||^2 [cm^2]
+                     w(.) is a linear decoder from a frame latent to the commanded wrist position
+                     (`wrist_decoder`, an .npz with W (192, 3), b (3,), fit on the agent's own
+                     rollouts with its own commanded wrist targets as labels). w_end is the wrist
+                     position the candidate chunk commands: w(z_now) plus the chunk's wrist deltas,
+                     integrated exactly as the env applies them (scale, joint-limit clipping).
         """
         super().__init__(policy_path, device, **kwargs)
         self.candidates, self.tau = candidates, tau
         if agg not in ('last', 'mean', 'max'):
             raise ValueError(f'unknown agg {agg!r}')
         self.lookahead, self.agg, self.timeout = int(lookahead), agg, int(timeout)
+        self.gate, self.gate_q, self.gate_open = int(gate), float(gate_q), float(gate_open)
+        self.gate_hold, self.gate_patience, self.tracing = float(gate_hold), int(gate_patience), bool(trace)
+        self.wrist_w = float(wrist_w)
+        if self.wrist_w:
+            if self.lookahead or agg != 'last':
+                raise ValueError('wrist_w needs lookahead=0, agg=last')
+            dec = np.load(wrist_decoder)
+            self.w_dec = (torch.tensor(dec['W'], device=self.device), torch.tensor(dec['b'], device=self.device))
+            self._hand_constants()
         self.goals = None
 
     def reset(self, goal_frames=None, init_frame=None, seed=None):
@@ -111,6 +136,11 @@ class GoalPlanningAgent(LatentPolicyAgent):
         super().reset(seed)
         self.frames, self.executed, self.index = [], [], 0
         self.since, self.skips = 0, 0
+        self.fingers = None  # commanded finger targets, tracked once the hand constants are loaded
+        if getattr(self, 'gate', 0) or getattr(self, 'tracing', False):
+            self._hand_constants()
+            self.fingers = self.f_open.copy()
+        self.vetoes, self.vetoed, self.trace = 0, 0, []
         self.last_distance = self.goals = self.gap = None
         if goal_frames is not None:
             self.goals = self._encode(np.asarray(goal_frames))
@@ -118,6 +148,8 @@ class GoalPlanningAgent(LatentPolicyAgent):
             self.gap = (self.goals-prev).square().sum(-1)
             # Floor tiny gaps (robot nearly still between two subgoals) so normalized distances stay sane.
             self.norm = self.gap.clamp_min(.25*self.gap.median())
+            if getattr(self, 'wrist_w', 0):
+                self.goal_wrist = self._decode_wrist(self.goals)
 
     def goal_index(self, z):
         start = self.index
@@ -174,15 +206,79 @@ class GoalPlanningAgent(LatentPolicyAgent):
                                                 self.encoder.action_encoder(acts), self.generate)
                 if self.lookahead == 0 and self.agg == 'last':
                     self.last_distance = (pred[:, -1].float()-goal).square().sum(-1)
-                    best = int(self.last_distance.argmin())
+                    if self.wrist_w:
+                        self.last_distance = self.last_distance/self.norm[self.index] + \
+                            self.wrist_w*self._wrist_cost(z, blocks)
                 else:
                     prog = self._progress(pred.float())
                     score = prog[:, -1] if self.agg == 'last' else prog.mean(1) if self.agg == 'mean' \
                         else prog.max(1).values
                     self.last_distance = -score
-                    best = int(score.argmax())
+                best = int(self.last_distance.argmin())
+            if (self.gate or self.tracing) and n > 1:
+                best = self._release_gate(blocks, best)
             raw = np.clip(blocks[best, :self.execute].cpu().numpy()*self.a_std+self.a_mean, -1, 1)
             self.queue = list(raw.reshape(-1, STRIDE, RAW_ACTION_DIM))
         block = self.queue.pop(0)
+        if self.fingers is not None:
+            self.fingers = self._advance_fingers(self.fingers, block[None, :, 3:])[0]
         self.executed.append(torch.from_numpy((block.reshape(-1)-self.a_mean)/self.a_std).to(self.device))
         return block
+
+    def _hand_constants(self):
+        """Robot constants (identical in every scene): joint limits, action scale, finger open pose."""
+        if hasattr(self, 'f_open'):
+            return
+        from cube_pick.varied_boxes import VariedBoxEnv
+        env = VariedBoxEnv(seed=0, resolution=16)
+        self.f_low, self.f_high = env.low[3:].copy(), env.high[3:].copy()
+        self.f_scale, self.f_open = env.action_scale[3:].copy(), env.targets[3:].copy()
+        self.w_low, self.w_high, self.w_scale = env.low[:3].copy(), env.high[:3].copy(), env.action_scale[:3].copy()
+        env.close()
+
+    def _decode_wrist(self, z):
+        """Latent(s) (..., 192) -> estimated commanded wrist position (..., 3) in metres."""
+        return z.float()@self.w_dec[0]+self.w_dec[1]
+
+    def _wrist_cost(self, z, blocks):
+        """Squared distance [cm^2] between each candidate's commanded end wrist position and the
+        decoded wrist position of the active subgoal."""
+        raw = np.clip(blocks.float().cpu().numpy()*self.a_std+self.a_mean, -1, 1)
+        raw = raw.reshape(len(raw), -1, RAW_ACTION_DIM)[:, :, :3]
+        w = np.broadcast_to(self._decode_wrist(z).cpu().numpy(), (len(raw), 3)).copy()
+        for k in range(raw.shape[1]):
+            w = np.clip(w+raw[:, k]*self.w_scale, self.w_low, self.w_high)
+        target = self.goal_wrist[self.index].cpu().numpy()
+        return torch.from_numpy(np.square((w-target)*100).sum(-1)).to(self.device)
+
+    def _advance_fingers(self, targets, raw):
+        """Apply raw finger actions (n, steps, 22) to targets (22,) or (n, 22) like the env does."""
+        t = np.broadcast_to(targets, (raw.shape[0], raw.shape[2])).copy()
+        for k in range(raw.shape[1]):
+            t = np.clip(t+np.clip(raw[:, k], -1, 1)*self.f_scale, self.f_low, self.f_high)
+        return t
+
+    def _release_gate(self, blocks, best):
+        """Release gate (see __init__); returns the possibly re-chosen candidate index."""
+        raw = np.clip(blocks[:, :self.execute].cpu().numpy()*self.a_std+self.a_mean, -1, 1)
+        raw = raw.reshape(len(raw), -1, RAW_ACTION_DIM)[:, :, 3:]
+        closure = float(np.linalg.norm(self.fingers-self.f_open))
+        after = np.linalg.norm(self._advance_fingers(self.fingers, raw)-self.f_open, axis=1)
+        opening = closure-after  # >0: candidate moves the fingers back toward the open pose
+        releasing = opening > self.gate_open
+        frac = float(releasing.mean())
+        holding = closure > self.gate_hold
+        veto = bool(self.gate and holding and releasing[best] and frac < self.gate_q
+                    and self.vetoes < self.gate_patience and not releasing.all())
+        if veto:
+            cost = self.last_distance.detach().float().cpu().numpy().copy()
+            cost[releasing] = np.inf
+            new = int(cost.argmin())
+            self.vetoes, self.vetoed = self.vetoes+1, self.vetoed+1
+        else:
+            new = best
+            if not (holding and releasing[best]):
+                self.vetoes = 0
+        if self.tracing:
+            self.trace.append((closure, frac, float(opening[best]), float(opening[new]), veto))
+        return new

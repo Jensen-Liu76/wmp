@@ -1,0 +1,64 @@
+## diag2 (= diag1 config, plus commanded finger/wrist targets)
+reproduction vs results/diag1: 100/100 scenes identical final placed; mean 1.270 vs 1.270
+
+== planner: 100 episodes, tower attempts n=110 success 47%
+  box 5.5cm (all levels n=134): closure@lift+3 p10 1.62 p50 1.87 p90 2.22 | contacts p50 18 | corr(closure, contacts) 0.42
+  box 8.5cm (all levels n=73): closure@lift+3 p10 1.60 p50 1.94 p90 2.35 | contacts p50 17 | corr(closure, contacts) 0.44
+  -- towers, box 5.5cm
+  closure        [0,1.2) n=2 ok 50% mid-air 50% | [1.2,1.6) n=8 ok 38% mid-air 12% | [1.6,1.8) n=12 ok 83% mid-air 8% | [1.8,2) n=11 ok 73% mid-air 9% | [2,2.2) n=10 ok 80% mid-air 20% | [2.2,9) n=5 ok 80% mid-air 20%
+  -- towers, box 8.5cm
+  closure        [0,1.2) n=2 ok 0% mid-air 50% | [1.2,1.6) n=5 ok 0% mid-air 100% | [1.6,1.8) n=13 ok 38% mid-air 38% | [1.8,2) n=19 ok 37% mid-air 37% | [2,2.2) n=8 ok 25% mid-air 38% | [2.2,9) n=15 ok 27% mid-air 33%
+  contacts       [0,10) n=18 ok 11% mid-air 61% | [10,14) n=21 ok 38% mid-air 38% | [14,18) n=26 ok 42% mid-air 23% | [18,22) n=27 ok 59% mid-air 26% | [22,99) n=18 ok 83% mid-air 6%
+  loosen in hold [-9,0.05) n=58 ok 40% mid-air 41% | [0.05,0.2) n=16 ok 69% mid-air 12% | [0.2,9) n=36 ok 50% mid-air 19%
+  wrist z pre-lift [-99,-0.5) n=8 ok 25% mid-air 25% | [-0.5,0.5) n=1 ok 0% mid-air 0% | [0.5,99) n=101 ok 50% mid-air 31%
+  clo       fail AUC 0.53  mid-air AUC 0.54
+  contacts  fail AUC 0.75  mid-air AUC 0.71
+  loosen    fail AUC 0.42  mid-air AUC 0.30
+  tilt      fail AUC 0.45  mid-air AUC 0.57
+
+== scripted: 100 episodes, tower attempts n=309 success 97%
+  box 5.5cm (all levels n=201): closure@lift+3 p10 1.67 p50 1.79 p90 2.22 | contacts p50 19 | corr(closure, contacts) 0.74
+  box 8.5cm (all levels n=208): closure@lift+3 p10 1.67 p50 1.79 p90 2.00 | contacts p50 21 | corr(closure, contacts) 0.81
+
+## grasp features (scripts_wmp/grasp_quality.py)
+
+== planner: tower attempts n=110 success 47%
+  tilt_lift  p10   2.392 p50   7.269 p90  19.171
+  tilt_rel   p10   0.164 p50   6.118 p90  25.504
+  tilt_gain  p10 -11.347 p50   0.000 p90  11.044
+  contacts   p10   8.000 p50  15.500 p90  23.100
+  dxy        p10   0.097 p50   0.113 p90   0.123
+  sag        p10  -0.323 p50   0.536 p90   1.764
+  hold       p10   4.900 p50  34.500 p90  43.000
+  dz (h=5.5cm) p10 -6.2 p50 -4.5 p90 -4.0 cm
+  dz (h=8.5cm) p10 -8.1 p50 -6.7 p90 -6.0 cm
+
+== scripted: tower attempts n=309 success 97%
+  tilt_lift  p10   3.283 p50   5.040 p90   8.322
+  tilt_rel   p10   0.086 p50   1.520 p90  10.294
+  tilt_gain  p10  -6.444 p50  -3.408 p90   3.960
+  contacts   p10  14.000 p50  21.000 p90  23.000
+  dxy        p10   0.109 p50   0.112 p90   0.114
+  sag        p10   0.022 p50   0.484 p90   0.949
+  hold       p10  29.000 p50  35.000 p90  42.000
+  dz (h=5.5cm) p10 -6.5 p50 -4.3 p90 -4.2 cm
+  dz (h=8.5cm) p10 -7.8 p50 -5.8 p90 -5.6 cm
+
+== planner tower attempts: success / mid-air loss by grasp feature (measured at lift)
+  tilt_lift          [0,5) n=32 ok 31% midair 28% | [5,10) n=42 ok 60% midair 29% | [10,15) n=17 ok 65% midair 24% | [15,90) n=19 ok 32% midair 42%
+  contacts           [0,3) n=4 ok 25% midair 0% | [5,8) n=5 ok 20% midair 80% | [8,99) n=101 ok 50% midair 29%
+  dxy                [0.03,1) n=110 ok 47% midair 30%
+  dz - scripted (cm) [-99,-2) n=18 ok 33% midair 39% | [-2,-1) n=25 ok 40% midair 48% | [-1,0) n=54 ok 56% midair 20% | [0,1) n=9 ok 67% midair 22% | [1,2) n=1 ok 0% midair 0% | [2,99) n=3 ok 0% midair 33%
+  sag lift->release  [-99,-1) n=5 ok 60% midair 0% | [-1,1) n=74 ok 46% midair 35% | [1,3) n=26 ok 58% midair 15% | [3,99) n=5 ok 0% midair 60%
+  tilt gain lift->rel [-99,5) n=83 ok 53% midair 27% | [5,15) n=20 ok 35% midair 35% | [15,99) n=7 ok 14% midair 57%
+  AUC for failure (higher = more failure-prone):
+    tilt_lift  fail AUC 0.45  mid-air AUC 0.57
+    contacts   fail AUC 0.75  mid-air AUC 0.71
+    dxy        fail AUC 0.59  mid-air AUC 0.49
+    dz_dev     fail AUC 0.38  mid-air AUC 0.33
+    |dz_dev|   fail AUC 0.71  mid-air AUC 0.69
+
+## wrist decoder (scripts_wmp/fit_wrist_decoder.py)
+samples 35793, scenes 100; held-out |error| cm: p50 [0.35 0.27 0.34] p90 [1.01 0.77 1.1 ]
+saved results/decoders/wrist_diag2.npz
+on subgoal frames (scripted, n=1885): |err| cm p50 [0.45 0.25 0.42] p90 [1.25 0.76 1.18]

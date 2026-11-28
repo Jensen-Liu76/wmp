@@ -26,3 +26,5 @@ onpolicy-*/
 results/diag1/*.npz
 results/diag1_scripted/*.npz
 results/gate_calib/*.npz
+results/diag2/*.npz
+results/diag2_scripted/*.npz

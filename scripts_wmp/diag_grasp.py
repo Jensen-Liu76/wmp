@@ -39,7 +39,7 @@ def run(job):
     e = env.env
     n = len(e.object_ids)
     rest_z = np.array([e.data.xpos[b][2] for b in e.object_ids])
-    log = {k: [] for k in ('step', 'placed', 'count', 'goal_index', 'wrist', 'latent', 'tilt_deg', 'pos', 'hand', 'table', 'ftrue', 'fagent')}
+    log = {k: [] for k in ('step', 'placed', 'count', 'goal_index', 'wrist', 'latent', 'tilt_deg', 'pos', 'hand', 'table', 'ftrue', 'fagent', 'wtgt')}
     lifted_run = np.zeros(n, int)
     lift_frames, lift_meta = [], []
     info, t0 = {'placed': 0, 'count': 0}, time.time()
@@ -63,6 +63,7 @@ def run(job):
             log['latent'].append(agent.frames[-1].cpu().numpy().astype(np.float16))
             log['tilt_deg'].append(tilts); log['pos'].append(pos); log['hand'].append(hand); log['table'].append(table)
             log['ftrue'].append(e.targets[3:].copy())  # analysis only
+            log['wtgt'].append(e.targets[:3].copy())  # analysis only
             log['fagent'].append(agent.fingers.copy() if getattr(agent, 'fingers', None) is not None else np.zeros(22))
         _, _, terminated, truncated, info = env.step(block[step % STRIDE])
         if terminated or truncated:

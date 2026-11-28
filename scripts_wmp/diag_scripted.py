@@ -37,7 +37,7 @@ def run(job):
     policy = ScriptedStackPolicy(e, 'nominal', seed, recovery=True)
     n = len(e.object_ids)
     rest_z = np.array([e.data.xpos[b][2] for b in e.object_ids])
-    log = {k: [] for k in ('step', 'placed', 'count', 'wrist', 'tilt_deg', 'pos', 'hand', 'table')}
+    log = {k: [] for k in ('step', 'placed', 'count', 'wrist', 'tilt_deg', 'pos', 'hand', 'table', 'ftrue', 'wtgt')}
     lifted_run = np.zeros(n, int)
     lift_frames, lift_meta = [], []
     info, t0 = {'placed': 0, 'count': 0}, time.time()
@@ -56,6 +56,7 @@ def run(job):
             log['step'].append(step); log['placed'].append(info['placed']); log['count'].append(info['count'])
             log['wrist'].append(e.data.qpos[e.qids[:3]].copy())
             log['tilt_deg'].append(tilts); log['pos'].append(pos); log['hand'].append(hand); log['table'].append(table)
+            log['ftrue'].append(e.targets[3:].copy()); log['wtgt'].append(e.targets[:3].copy())
         action, _ = policy.action(e, e.elapsed_steps)
         if action is None:
             break
