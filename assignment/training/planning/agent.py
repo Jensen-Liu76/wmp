@@ -88,7 +88,7 @@ class GoalPlanningAgent(LatentPolicyAgent):
     """
 
     def __init__(self, policy_path, device='cuda', candidates=16, tau=.25, lookahead=0, agg='last', timeout=0,
-                 gate=0, gate_q=.5, gate_open=.3, gate_hold=1., gate_patience=16, trace=False, wrist_w=0., wrist_decoder=None, **kwargs):
+                 gate=0, gate_q=.5, gate_open=.3, gate_hold=1., gate_patience=16, trace=False, wrist_w=0., wrist_decoder=None, commit=0., **kwargs):
         """Extensions (defaults reproduce the original planner exactly):
           lookahead: also score candidates against the next `lookahead` subgoals, using a
                      normalized progress measure (see _progress) instead of raw distance to g_m.
@@ -113,6 +113,10 @@ class GoalPlanningAgent(LatentPolicyAgent):
                      rollouts with its own commanded wrist targets as labels). w_end is the wrist
                      position the candidate chunk commands: w(z_now) plus the chunk's wrist deltas,
                      integrated exactly as the env applies them (scale, joint-limit clipping).
+          commit:    if >0, keep the unexecuted remainder of the previously chosen chunk as an extra
+                     candidate (padded with 'hold still' blocks to `generate`), and switch to a new
+                     candidate only if its cost is below (1 - commit) * the kept plan's cost. The kept
+                     plan is dropped when the subgoal index changes or it runs out of blocks.
         """
         super().__init__(policy_path, device, **kwargs)
         self.candidates, self.tau = candidates, tau
@@ -122,6 +126,12 @@ class GoalPlanningAgent(LatentPolicyAgent):
         self.gate, self.gate_q, self.gate_open = int(gate), float(gate_q), float(gate_open)
         self.gate_hold, self.gate_patience, self.tracing = float(gate_hold), int(gate_patience), bool(trace)
         self.wrist_w = float(wrist_w)
+        self.commit = float(commit)
+        if self.commit:
+            if self.lookahead or agg != 'last':
+                raise ValueError('commit needs lookahead=0, agg=last (costs must be non-negative)')
+            # normalized block of raw zero actions = keep all joint targets where they are
+            self.hold_block = torch.tensor(-self.a_mean/self.a_std, device=self.device)
         if self.wrist_w:
             if self.lookahead or agg != 'last':
                 raise ValueError('wrist_w needs lookahead=0, agg=last')
@@ -141,6 +151,7 @@ class GoalPlanningAgent(LatentPolicyAgent):
             self._hand_constants()
             self.fingers = self.f_open.copy()
         self.vetoes, self.vetoed, self.trace = 0, 0, []
+        self.plan, self.plan_real, self.plan_index, self.kept = None, 0, -1, 0
         self.last_distance = self.goals = self.gap = None
         if goal_frames is not None:
             self.goals = self._encode(np.asarray(goal_frames))
@@ -196,6 +207,12 @@ class GoalPlanningAgent(LatentPolicyAgent):
             blocks = self.policy.sample(torch.stack(pctx)[None].expand(n, -1, -1), self.generate, self.n_steps,
                                         self.lag, self.generator)
             best = 0
+            carry = bool(self.commit) and n > 1 and self.plan is not None and self.plan_index == self.index
+            if carry:  # previous plan's remainder becomes candidate n (the last one)
+                kept = self.plan[:self.plan_real]
+                pad = self.hold_block.to(blocks.dtype)[None].expand(self.generate-len(kept), -1)
+                blocks = torch.cat([blocks, torch.cat([kept, pad])[None]], 0)
+                n += 1
             if n > 1:
                 # Pair the C-1 earlier context frames with the C-1 blocks executed after them,
                 # and the current frame with the n candidate chunks of length `generate`.
@@ -215,8 +232,16 @@ class GoalPlanningAgent(LatentPolicyAgent):
                         else prog.max(1).values
                     self.last_distance = -score
                 best = int(self.last_distance.argmin())
+                if carry:
+                    new = int(self.last_distance[:-1].argmin())
+                    best = new if self.last_distance[new] < (1-self.commit)*self.last_distance[-1] else n-1
+                    self.kept += best == n-1
             if (self.gate or self.tracing) and n > 1:
                 best = self._release_gate(blocks, best)
+            if self.commit:
+                real = (self.plan_real if carry and best == n-1 else self.generate)-self.execute
+                self.plan = blocks[best, self.execute:].detach() if real > 0 else None
+                self.plan_real, self.plan_index = real, self.index
             raw = np.clip(blocks[best, :self.execute].cpu().numpy()*self.a_std+self.a_mean, -1, 1)
             self.queue = list(raw.reshape(-1, STRIDE, RAW_ACTION_DIM))
         block = self.queue.pop(0)
