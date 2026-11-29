@@ -4,11 +4,13 @@
 #   SPLIT: smoke   = val scenes 1-2 (quick crash/timing test)
 #          search  = val scenes 1-100   (start seed 100000, n100)  -> screening
 #          holdout = val scenes 101-300 (start seed 101086, n200)  -> confirmation only
+#          official = all 300 val scenes x sample seeds 0 2 3 (course protocol, 900 episodes per config)
 # Output: results/rsi/NAME/{*.json, log (ends with EVAL_EXIT=), configs.txt, code.txt, code.diff, src/}
 set -e
 source /data/sanupam/online-VLA-rl/liu76/wm/env.sh
 NAME=$1 SPLIT=$2 W=$3; shift 3
-case $SPLIT in smoke) S=100000 N=2;; search) S=100000 N=100;; holdout) S=101086 N=200;; *) echo "bad split $SPLIT"; exit 1;; esac
+SEEDS=0
+case $SPLIT in smoke) S=100000 N=2;; search) S=100000 N=100;; holdout) S=101086 N=200;; official) S=100000 N=300 SEEDS="0 2 3";; *) echo "bad split $SPLIT"; exit 1;; esac
 [ $# -ge 1 ] || { echo "need at least one config"; exit 1; }
 for c in "$@"; do python -c 'import json,sys; json.loads(sys.argv[1])' "$c" || { echo "bad JSON: $c"; exit 1; }; done
 # GPU etiquette: never share GPU 1 with someone else's job
@@ -30,7 +32,7 @@ git rev-parse HEAD > "$OUT/code.txt"; git diff HEAD -- assignment > "$OUT/code.d
 {
   echo "source $WM/env.sh; cd $OUT/src"
   echo "python -c 'import assignment.training.planning.agent as a; print(\"code:\", a.__file__)'"
-  printf 'python -m assignment.training.planning.evaluate checkpoints/policy/df-smwm-c1-sigma04/policy.pt --world-model checkpoints/jepa/smwm-c3/model.pt --kind goal --goals dataset/goals/scripted-val300-every80/goals.npz --start-seed %s --scenes %s --target-count 4 --horizon 1795 --sample-seeds 0 --gpus 1 --workers %s --out-dir %s --configs' "$S" "$N" "$W" "$OUT"
+  printf 'python -m assignment.training.planning.evaluate checkpoints/policy/df-smwm-c1-sigma04/policy.pt --world-model checkpoints/jepa/smwm-c3/model.pt --kind goal --goals dataset/goals/scripted-val300-every80/goals.npz --start-seed %s --scenes %s --target-count 4 --horizon 1795 --sample-seeds %s --gpus 1 --workers %s --out-dir %s --configs' "$S" "$N" "$SEEDS" "$W" "$OUT"
   printf ' %q' "$@"; echo
   echo 'echo EVAL_EXIT=$?'
 } > "$OUT/run.sh"
