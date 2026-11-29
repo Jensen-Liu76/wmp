@@ -1,0 +1,12 @@
+G='"generate":16,"execute":1,"graphs":true'
+CFGS=(
+ '{}'
+ "{\"candidates\":32,$G,\"tau\":0.5,\"timeout\":64,\"temp\":0.5,\"agg\":\"max\"}"
+ "{\"candidates\":32,$G,\"tau\":0.5,\"timeout\":64,\"agg\":\"max\"}"
+ "{\"candidates\":32,$G,\"tau\":0.5,\"timeout\":64,\"temp\":0.5}"
+ "{\"candidates\":32,$G,\"tau\":0.5,\"temp\":0.5,\"agg\":\"max\"}"
+ "{\"candidates\":32,$G,\"tau\":0.25,\"timeout\":64,\"temp\":0.5,\"agg\":\"max\"}"
+ "{\"candidates\":16,$G,\"tau\":0.5,\"timeout\":64,\"temp\":0.5,\"agg\":\"max\"}"
+ "{\"candidates\":8,$G,\"tau\":0.5,\"timeout\":64,\"temp\":0.5,\"agg\":\"max\"}"
+ "{\"candidates\":64,$G,\"tau\":0.5,\"timeout\":64,\"temp\":0.5,\"agg\":\"max\"}"
+)
