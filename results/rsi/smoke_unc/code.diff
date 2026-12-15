@@ -1,0 +1,45 @@
+diff --git a/assignment/training/planning/agent.py b/assignment/training/planning/agent.py
+index aeed831..f8190d2 100644
+--- a/assignment/training/planning/agent.py
++++ b/assignment/training/planning/agent.py
+@@ -90,7 +90,7 @@ class GoalPlanningAgent(LatentPolicyAgent):
+     def __init__(self, policy_path, device='cuda', candidates=16, tau=.25, lookahead=0, agg='last', timeout=0,
+                  gate=0, gate_q=.5, gate_open=.3, gate_hold=1., gate_patience=16, trace=False, wrist_w=0., wrist_decoder=None, commit=0.,
+                  refine=0, refine_elite=4, refine_n=None, refine_t=.3, elite_mean=0, skip_ahead=0,
+-                 temp=1., temp_frac=1., metric='l2', **kwargs):
++                 temp=1., temp_frac=1., metric='l2', unc_w=0., **kwargs):
+         """Extensions (defaults reproduce the original planner exactly):
+           lookahead: also score candidates against the next `lookahead` subgoals, using a
+                      normalized progress measure (see _progress) instead of raw distance to g_m.
+@@ -130,6 +130,9 @@ class GoalPlanningAgent(LatentPolicyAgent):
+                      than to g_m in normalized distance (||z-g||^2 / gap), i.e. g_m was passed or skipped.
+           temp:      policy sampling temperature: the initial flow noise of a `temp_frac` share of the
+                      candidates is scaled by `temp` (<1 = closer to the policy's mode, less diverse).
++          unc_w:     if >0, add unc_w * ||z_hat - z_hat_1||^2 to the cost, where z_hat_1 is the final latent
++                     predicted from the current frame alone (context 1, no past actions): a cheap proxy for
++                     world-model uncertainty (predictions that depend strongly on context are less trusted).
+           metric:    'l2' (squared L2 in latent space) or 'std' (squared L2 of latents standardized by the
+                      policy's per-dimension z_std, so low-variance latent dimensions count more).
+         """
+@@ -151,6 +154,9 @@ class GoalPlanningAgent(LatentPolicyAgent):
+         if metric != 'l2' and (self.lookahead or agg != 'last' or self.wrist_w):
+             raise ValueError('metric std needs lookahead=0, agg=last, wrist_w=0')
+         self.metric = metric
++        self.unc_w = float(unc_w)
++        if self.unc_w and (self.lookahead or agg != 'last' or self.wrist_w or metric != 'l2'):
++            raise ValueError('unc_w needs lookahead=0, agg=last, wrist_w=0, metric=l2')
+         if self.commit:
+             if self.lookahead or agg != 'last':
+                 raise ValueError('commit needs lookahead=0, agg=last (costs must be non-negative)')
+@@ -285,6 +291,11 @@ class GoalPlanningAgent(LatentPolicyAgent):
+             if self.metric == 'std':
+                 return ((pred[:, -1].float()-goal)/self.z_std).square().sum(-1)
+             d = (pred[:, -1].float()-goal).square().sum(-1)
++            if self.unc_w and len(self.frames) > 1:
++                with self._autocast():
++                    pred1 = self.encoder.rollout(self.frames[-1][None, None].expand(n, -1, -1),
++                                                 self.encoder.action_encoder(blocks), self.generate)
++                d = d+self.unc_w*(pred[:, -1].float()-pred1[:, -1].float()).square().sum(-1)
+             if self.wrist_w:
+                 d = d/self.norm[self.index]+self.wrist_w*self._wrist_cost(z, blocks)
+             return d

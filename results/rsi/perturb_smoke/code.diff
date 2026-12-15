@@ -1,0 +1,66 @@
+diff --git a/assignment/training/planning/agent.py b/assignment/training/planning/agent.py
+index 796aa62..021b561 100644
+--- a/assignment/training/planning/agent.py
++++ b/assignment/training/planning/agent.py
+@@ -90,7 +90,7 @@ class GoalPlanningAgent(LatentPolicyAgent):
+     def __init__(self, policy_path, device='cuda', candidates=16, tau=.25, lookahead=0, agg='last', timeout=0,
+                  gate=0, gate_q=.5, gate_open=.3, gate_hold=1., gate_patience=16, trace=False, wrist_w=0., wrist_decoder=None, commit=0.,
+                  refine=0, refine_elite=4, refine_n=None, refine_t=.3, elite_mean=0, skip_ahead=0,
+-                 temp=1., temp_frac=1., metric='l2', unc_w=0., graphs=False, **kwargs):
++                 temp=1., temp_frac=1., metric='l2', unc_w=0., graphs=False, pix_noise=0, pix_seed=0, **kwargs):
+         """Extensions (defaults reproduce the original planner exactly):
+           lookahead: also score candidates against the next `lookahead` subgoals, using a
+                      normalized progress measure (see _progress) instead of raw distance to g_m.
+@@ -139,6 +139,10 @@ class GoalPlanningAgent(LatentPolicyAgent):
+                      policy denoising loop (lag=0) and the full-context world-model rollout as captured CUDA
+                      graphs. Same kernels and the same noise draws, much less CPU launch overhead; one graph
+                      is recorded per input shape (~1 s each, plus some GPU memory).
++          pix_noise: measurement only, never part of a submitted config: before encoding each step frame,
++                     add +-1 to one channel of `pix_noise` random pixels (rng seeded by pix_seed and the
++                     scene seed), to imitate the 1-level MSAA rendering flips and measure how often such a
++                     tiny input change alters an episode's outcome.
+         """
+         super().__init__(policy_path, device, **kwargs)
+         self.graphs, self._graph_cache = bool(graphs) and self._device_type == 'cuda', {}
+@@ -160,6 +164,7 @@ class GoalPlanningAgent(LatentPolicyAgent):
+             raise ValueError('metric std needs lookahead=0, agg=last, wrist_w=0')
+         self.metric = metric
+         self.unc_w = float(unc_w)
++        self.pix_noise, self.pix_seed = int(pix_noise), int(pix_seed)
+         if self.unc_w and (self.lookahead or agg != 'last' or self.wrist_w or metric != 'l2'):
+             raise ValueError('unc_w needs lookahead=0, agg=last, wrist_w=0, metric=l2')
+         if self.commit:
+@@ -181,6 +186,8 @@ class GoalPlanningAgent(LatentPolicyAgent):
+         super().reset(seed)
+         self.frames, self.executed, self.index = [], [], 0
+         self.since, self.skips, self.ahead = 0, 0, 0
++        if getattr(self, 'pix_noise', 0):
++            self._pix_rng = np.random.default_rng([self.pix_seed, int(seed or 0)])
+         self.fingers = None  # commanded finger targets, tracked once the hand constants are loaded
+         if getattr(self, 'gate', 0) or getattr(self, 'tracing', False):
+             self._hand_constants()
+@@ -312,6 +319,8 @@ class GoalPlanningAgent(LatentPolicyAgent):
+     def step(self, frame):
+         if self.goals is None:
+             raise RuntimeError('Call agent.reset(goal_frames, init_frame) before step().')
++        if self.pix_noise:
++            frame = self._perturb(frame)
+         z = self._encode(frame[None])[0]
+         ctx = self.encoder.cfg.context
+         self.frames = (self.frames+[z])[-ctx:]
+@@ -355,6 +364,15 @@ class GoalPlanningAgent(LatentPolicyAgent):
+         self.executed.append(torch.from_numpy((block.reshape(-1)-self.a_mean)/self.a_std).to(self.device))
+         return block
+ 
++    def _perturb(self, frame):
++        """+-1 on one channel of pix_noise random pixels (see pix_noise)."""
++        f = np.array(frame, dtype=np.int16)
++        h, w, c = f.shape
++        r = self._pix_rng
++        i, j, k = r.integers(0, h, self.pix_noise), r.integers(0, w, self.pix_noise), r.integers(0, c, self.pix_noise)
++        f[i, j, k] += r.choice(np.array([-1, 1], np.int16), self.pix_noise)
++        return np.clip(f, 0, 255).astype(np.uint8)
++
+     def _score(self, blocks, goal, z):
+         """Cost of each candidate chunk (n, generate, A) under the world model (lower is better)."""
+         n = len(blocks)

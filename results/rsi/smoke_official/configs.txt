@@ -1,0 +1,9 @@
+{}
+{"candidates":32,"generate":16,"execute":1,"graphs":true,"tau":0.5,"timeout":64,"temp":0.5,"agg":"max"}
+{"candidates":32,"generate":16,"execute":1,"graphs":true,"tau":0.5,"timeout":64,"agg":"max"}
+{"candidates":32,"generate":16,"execute":1,"graphs":true,"tau":0.5,"timeout":64,"temp":0.5}
+{"candidates":32,"generate":16,"execute":1,"graphs":true,"tau":0.5,"temp":0.5,"agg":"max"}
+{"candidates":32,"generate":16,"execute":1,"graphs":true,"tau":0.25,"timeout":64,"temp":0.5,"agg":"max"}
+{"candidates":16,"generate":16,"execute":1,"graphs":true,"tau":0.5,"timeout":64,"temp":0.5,"agg":"max"}
+{"candidates":8,"generate":16,"execute":1,"graphs":true,"tau":0.5,"timeout":64,"temp":0.5,"agg":"max"}
+{"candidates":64,"generate":16,"execute":1,"graphs":true,"tau":0.5,"timeout":64,"temp":0.5,"agg":"max"}

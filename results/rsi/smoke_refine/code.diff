@@ -1,0 +1,130 @@
+diff --git a/assignment/training/planning/agent.py b/assignment/training/planning/agent.py
+index 366025d..25c495c 100644
+--- a/assignment/training/planning/agent.py
++++ b/assignment/training/planning/agent.py
+@@ -88,7 +88,8 @@ class GoalPlanningAgent(LatentPolicyAgent):
+     """
+ 
+     def __init__(self, policy_path, device='cuda', candidates=16, tau=.25, lookahead=0, agg='last', timeout=0,
+-                 gate=0, gate_q=.5, gate_open=.3, gate_hold=1., gate_patience=16, trace=False, wrist_w=0., wrist_decoder=None, commit=0., **kwargs):
++                 gate=0, gate_q=.5, gate_open=.3, gate_hold=1., gate_patience=16, trace=False, wrist_w=0., wrist_decoder=None, commit=0.,
++                 refine=0, refine_elite=4, refine_n=None, refine_t=.3, elite_mean=0, **kwargs):
+         """Extensions (defaults reproduce the original planner exactly):
+           lookahead: also score candidates against the next `lookahead` subgoals, using a
+                      normalized progress measure (see _progress) instead of raw distance to g_m.
+@@ -117,6 +118,13 @@ class GoalPlanningAgent(LatentPolicyAgent):
+                      candidate (padded with 'hold still' blocks to `generate`), and switch to a new
+                      candidate only if its cost is below (1 - commit) * the kept plan's cost. The kept
+                      plan is dropped when the subgoal index changes or it runs out of blocks.
++          refine:    CEM-style refinement rounds (0 = off). Each round takes the `refine_elite` lowest-cost
++                     chunks so far and draws `refine_n` (default: candidates) new chunks near them with the
++                     policy itself (SDEdit: noise an elite to flow time `refine_t`, x_t = (1-t) a + t eps,
++                     then integrate the policy back to t=0), scores them, and adds them to the pool.
++                     The argmin is taken over the whole pool. Samples stay on the policy's manifold.
++          elite_mean: if k>0, add the mean of the k lowest-cost chunks (normalized action space) as one
++                     extra candidate (MPPI-like averaging of near-tied elites).
+         """
+         super().__init__(policy_path, device, **kwargs)
+         self.candidates, self.tau = candidates, tau
+@@ -127,6 +135,8 @@ class GoalPlanningAgent(LatentPolicyAgent):
+         self.gate_hold, self.gate_patience, self.tracing = float(gate_hold), int(gate_patience), bool(trace)
+         self.wrist_w = float(wrist_w)
+         self.commit = float(commit)
++        self.refine, self.refine_elite, self.refine_t = int(refine), int(refine_elite), float(refine_t)
++        self.refine_n, self.elite_mean = int(refine_n or candidates), int(elite_mean)
+         if self.commit:
+             if self.lookahead or agg != 'last':
+                 raise ValueError('commit needs lookahead=0, agg=last (costs must be non-negative)')
+@@ -206,7 +216,10 @@ class GoalPlanningAgent(LatentPolicyAgent):
+             n = self.candidates
+             blocks = self.policy.sample(torch.stack(pctx)[None].expand(n, -1, -1), self.generate, self.n_steps,
+                                         self.lag, self.generator)
+-            best = 0
++            best, pooled = 0, None
++            if (self.refine or self.elite_mean) and n > 1:
++                blocks, pooled = self._refine_pool(torch.stack(pctx)[None], blocks, goal, z)
++                n = len(blocks)
+             carry = bool(self.commit) and n > 1 and self.plan is not None and self.plan_index == self.index
+             if carry:  # previous plan's remainder becomes candidate n (the last one)
+                 kept = self.plan[:self.plan_real]
+@@ -214,23 +227,10 @@ class GoalPlanningAgent(LatentPolicyAgent):
+                 blocks = torch.cat([blocks, torch.cat([kept, pad])[None]], 0)
+                 n += 1
+             if n > 1:
+-                # Pair the C-1 earlier context frames with the C-1 blocks executed after them,
+-                # and the current frame with the n candidate chunks of length `generate`.
+-                past = self.executed[len(self.executed)-len(self.frames)+1:] if len(self.frames) > 1 else []
+-                acts = torch.cat([torch.stack(past)[None].expand(n, -1, -1), blocks], 1) if past else blocks
+-                with self._autocast():
+-                    pred = self.encoder.rollout(torch.stack(self.frames)[None].expand(n, -1, -1),
+-                                                self.encoder.action_encoder(acts), self.generate)
+-                if self.lookahead == 0 and self.agg == 'last':
+-                    self.last_distance = (pred[:, -1].float()-goal).square().sum(-1)
+-                    if self.wrist_w:
+-                        self.last_distance = self.last_distance/self.norm[self.index] + \
+-                            self.wrist_w*self._wrist_cost(z, blocks)
++                if pooled is None:
++                    self.last_distance = self._score(blocks, goal, z)
+                 else:
+-                    prog = self._progress(pred.float())
+-                    score = prog[:, -1] if self.agg == 'last' else prog.mean(1) if self.agg == 'mean' \
+-                        else prog.max(1).values
+-                    self.last_distance = -score
++                    self.last_distance = torch.cat([pooled, self._score(blocks[-1:], goal, z)]) if carry else pooled
+                 best = int(self.last_distance.argmin())
+                 if carry:
+                     new = int(self.last_distance[:-1].argmin())
+@@ -250,6 +250,53 @@ class GoalPlanningAgent(LatentPolicyAgent):
+         self.executed.append(torch.from_numpy((block.reshape(-1)-self.a_mean)/self.a_std).to(self.device))
+         return block
+ 
++    def _score(self, blocks, goal, z):
++        """Cost of each candidate chunk (n, generate, A) under the world model (lower is better)."""
++        n = len(blocks)
++        # Pair the C-1 earlier context frames with the C-1 blocks executed after them,
++        # and the current frame with the n candidate chunks of length `generate`.
++        past = self.executed[len(self.executed)-len(self.frames)+1:] if len(self.frames) > 1 else []
++        acts = torch.cat([torch.stack(past)[None].expand(n, -1, -1), blocks], 1) if past else blocks
++        with self._autocast():
++            pred = self.encoder.rollout(torch.stack(self.frames)[None].expand(n, -1, -1),
++                                        self.encoder.action_encoder(acts), self.generate)
++        if self.lookahead == 0 and self.agg == 'last':
++            d = (pred[:, -1].float()-goal).square().sum(-1)
++            if self.wrist_w:
++                d = d/self.norm[self.index]+self.wrist_w*self._wrist_cost(z, blocks)
++            return d
++        prog = self._progress(pred.float())
++        score = prog[:, -1] if self.agg == 'last' else prog.mean(1) if self.agg == 'mean' else prog.max(1).values
++        return -score
++
++    def _resample(self, pctx, parents):
++        """Policy samples near `parents` (n, generate, A): noise to flow time refine_t, integrate back to 0."""
++        k = max(1, round(self.refine_t*self.n_steps))
++        t0 = k/self.n_steps
++        eps = torch.randn(parents.shape, device=parents.device, generator=self.generator)
++        x = (1-t0)*parents.float()+t0*eps
++        zc = pctx.expand(len(x), -1, -1)
++        for i in range(k):
++            t_now, t_next = (k-i)/self.n_steps, (k-i-1)/self.n_steps
++            v = self.policy(zc, x, torch.full((len(x), self.generate), t_now, device=x.device)).float()
++            x = x+(t_next-t_now)*v
++        return x.to(parents.dtype)
++
++    def _refine_pool(self, pctx, blocks, goal, z):
++        """CEM-style refinement and/or elite averaging (see __init__); returns (pool, costs)."""
++        cost = self._score(blocks, goal, z)
++        for _ in range(self.refine):
++            elite = cost.topk(min(self.refine_elite, len(cost)), largest=False).indices
++            reps = -(-self.refine_n//len(elite))
++            parents = blocks[elite].repeat_interleave(reps, 0)[:self.refine_n]
++            new = self._resample(pctx, parents)
++            blocks, cost = torch.cat([blocks, new]), torch.cat([cost, self._score(new, goal, z)])
++        if self.elite_mean:
++            elite = cost.topk(min(self.elite_mean, len(cost)), largest=False).indices
++            mean = blocks[elite].float().mean(0, keepdim=True).to(blocks.dtype)
++            blocks, cost = torch.cat([blocks, mean]), torch.cat([cost, self._score(mean, goal, z)])
++        return blocks, cost
++
+     def _hand_constants(self):
+         """Robot constants (identical in every scene): joint limits, action scale, finger open pose."""
+         if hasattr(self, 'f_open'):

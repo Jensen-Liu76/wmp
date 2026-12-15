@@ -1,0 +1,97 @@
+{
+ "code": "1441b5654adcc43f015cb0462512b9dad4f4c190",
+ "kind": "goal",
+ "policy": "checkpoints/policy/df-smwm-c1-sigma04/policy.pt",
+ "world_model": "checkpoints/jepa/smwm-c3/model.pt",
+ "config": {
+  "candidates": 32,
+  "generate": 16,
+  "execute": 1,
+  "graphs": true,
+  "tau": 0.5,
+  "temp": 0.5,
+  "agg": "max"
+ },
+ "split": "val",
+ "goals": "dataset/goals/scripted-val300-every80/goals.npz",
+ "sample_seed": 0,
+ "seeds": [
+  100035,
+  100038
+ ],
+ "task": {
+  "target_count": 4,
+  "horizon": 1795,
+  "terminate_on_ground": false
+ },
+ "summary": {
+  "episodes": 2,
+  "success": 0.0,
+  "reached": {
+   "placed>=1": 1.0,
+   "placed>=2": 1.0,
+   "placed>=3": 0.5,
+   "placed>=4": 0.5
+  },
+  "max_placed_hist": {
+   "2": 1,
+   "4": 1
+  },
+  "grasped": 1.0,
+  "lifted": 1.0,
+  "mean_steps_success": null,
+  "ground_fall_episodes": 0.0,
+  "mean_max_placed": 3.0
+ },
+ "wall_s": 22.9,
+ "episodes": [
+  {
+   "scene_seed": 100035,
+   "success": false,
+   "steps": 1795,
+   "max_placed": 4,
+   "goal_index": 17,
+   "goals": 18,
+   "skips": 0,
+   "vetoed": 0,
+   "kept": 0,
+   "ahead": 0,
+   "final_count": 1,
+   "first_placement_step": 263,
+   "ground_falls": 0,
+   "grasp_steps": 937,
+   "lifted_steps": 695,
+   "stage_steps": [
+    263,
+    625,
+    1049,
+    1516
+   ],
+   "agent_s": 15.8,
+   "seconds": 22.6
+  },
+  {
+   "scene_seed": 100038,
+   "success": false,
+   "steps": 1795,
+   "max_placed": 2,
+   "goal_index": 7,
+   "goals": 19,
+   "skips": 0,
+   "vetoed": 0,
+   "kept": 0,
+   "ahead": 0,
+   "final_count": 2,
+   "first_placement_step": 273,
+   "ground_falls": 0,
+   "grasp_steps": 411,
+   "lifted_steps": 335,
+   "stage_steps": [
+    273,
+    774
+   ],
+   "agent_s": 15.9,
+   "seconds": 20.8
+  }
+ ]
+}

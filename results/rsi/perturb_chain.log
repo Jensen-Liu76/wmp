@@ -1,0 +1,6 @@
+[2026-11-29 19:36:11] waiting for rsi-official_batch
+[2026-11-29 22:16:11] batch done: 27 JSONs
+launched rsi-perturb_smoke: smoke, 1 config(s), 2 workers -> /data/sanupam/online-VLA-rl/liu76/wm/cis6280-final-project/results/rsi/perturb_smoke
+[2026-11-29 22:16:41] smoke ok: [2, 3] [16.8, 16.8]
+session rsi-perturb exists
+[2026-11-29 22:16:41] perturb launch failed

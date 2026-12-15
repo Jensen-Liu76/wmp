@@ -1,0 +1,2 @@
+{"policy": "checkpoints/policy/df-smwm-c1-sigma04/policy.pt", "config": {"candidates": 32, "generate": 16, "execute": 1, "tau": 0.5, "timeout": 64}, "sample_seed": 0, "episodes": 1, "success": 0.0, "reached": {"placed>=1": 1.0, "placed>=2": 1.0, "placed>=3": 1.0, "placed>=4": 0.0}, "max_placed_hist": {"3": 1}, "grasped": 1.0, "lifted": 1.0, "mean_steps_success": null, "ground_fall_episodes": 0.0, "mean_max_placed": 3.0, "wall_s": 24.3}
+SMOKE_EXIT=0

@@ -1,0 +1,5 @@
+{"candidates":32,"generate":16,"execute":1,"tau":0.5,"timeout":64,"temp":0.5}
+{"candidates":32,"generate":16,"execute":1,"tau":0.5,"timeout":64,"temp":0.7}
+{"candidates":32,"generate":16,"execute":1,"tau":0.5,"timeout":64,"skip_ahead":1}
+{"candidates":32,"generate":16,"execute":1,"tau":0.5,"timeout":64,"metric":"std"}
+{"candidates":32,"generate":16,"execute":1,"tau":0.5,"timeout":64,"agg":"mean"}

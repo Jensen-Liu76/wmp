@@ -1,0 +1,44 @@
+diff --git a/assignment/training/planning/agent.py b/assignment/training/planning/agent.py
+index 021b561..d2f21c4 100644
+--- a/assignment/training/planning/agent.py
++++ b/assignment/training/planning/agent.py
+@@ -90,7 +90,7 @@ class GoalPlanningAgent(LatentPolicyAgent):
+     def __init__(self, policy_path, device='cuda', candidates=16, tau=.25, lookahead=0, agg='last', timeout=0,
+                  gate=0, gate_q=.5, gate_open=.3, gate_hold=1., gate_patience=16, trace=False, wrist_w=0., wrist_decoder=None, commit=0.,
+                  refine=0, refine_elite=4, refine_n=None, refine_t=.3, elite_mean=0, skip_ahead=0,
+-                 temp=1., temp_frac=1., metric='l2', unc_w=0., graphs=False, pix_noise=0, pix_seed=0, **kwargs):
++                 temp=1., temp_frac=1., metric='l2', unc_w=0., graphs=False, pix_noise=0, pix_seed=0, consensus=0, **kwargs):
+         """Extensions (defaults reproduce the original planner exactly):
+           lookahead: also score candidates against the next `lookahead` subgoals, using a
+                      normalized progress measure (see _progress) instead of raw distance to g_m.
+@@ -143,6 +143,9 @@ class GoalPlanningAgent(LatentPolicyAgent):
+                      add +-1 to one channel of `pix_noise` random pixels (rng seeded by pix_seed and the
+                      scene seed), to imitate the 1-level MSAA rendering flips and measure how often such a
+                      tiny input change alters an episode's outcome.
++          consensus: if >1, take the `consensus` lowest-cost candidates and execute the one whose first
++                     block is closest (squared L2, normalized actions) to their mean first block, instead of
++                     the single lowest-cost one (consensus selection, after Team 32's class presentation).
+         """
+         super().__init__(policy_path, device, **kwargs)
+         self.graphs, self._graph_cache = bool(graphs) and self._device_type == 'cuda', {}
+@@ -158,6 +161,9 @@ class GoalPlanningAgent(LatentPolicyAgent):
+         self.refine_n, self.elite_mean = int(refine_n or candidates), int(elite_mean)
+         self.skip_ahead = int(skip_ahead)
+         self.temp, self.temp_frac = float(temp), float(temp_frac)
++        self.consensus = int(consensus)
++        if self.consensus > 1 and self.commit:
++            raise ValueError('consensus needs commit=0')
+         if metric not in ('l2', 'std'):
+             raise ValueError(f'unknown metric {metric!r}')
+         if metric != 'l2' and (self.lookahead or agg != 'last' or self.wrist_w):
+@@ -346,6 +352,10 @@ class GoalPlanningAgent(LatentPolicyAgent):
+                 else:
+                     self.last_distance = torch.cat([pooled, self._score(blocks[-1:], goal, z)]) if carry else pooled
+                 best = int(self.last_distance.argmin())
++                if self.consensus > 1 and not carry:
++                    top = self.last_distance.argsort()[:min(self.consensus, n)]
++                    first = blocks[top, 0].float()
++                    best = int(top[(first-first.mean(0)).square().sum(-1).argmin()])
+                 if carry:
+                     new = int(self.last_distance[:-1].argmin())
+                     best = new if self.last_distance[new] < (1-self.commit)*self.last_distance[-1] else n-1

@@ -1,0 +1,6 @@
+{"scene": 100098, "sample_seed": 0, "config": {"candidates": 32, "generate": 16, "execute": 1, "graphs": true, "tau": 0.5, "timeout": 64, "temp": 0.5, "agg": "max"}, "steps": 1795, "max_placed": 1, "final_count": 1, "stage_steps": [289], "goals": 19, "final_index": 16, "skips": 2, "record_s": 17.0}
+{"stall": [88, 152], "stall_index": 7, "stall_decisions": [88], "control_decisions": [3], "stall_steps": [440, 755]}
+{"kind": "stall", "step": 440, "index": 7, "placed": 1, "grasp": true, "lifted": true, "k": 32, "pick_true": 0.61, "best_true": 0.633, "regret": 0.023, "pick_rank_true": 2, "wm_rank_of_true_best": 2, "spearman": 0.845, "n_reach_true": 32, "n_reach_pred": 32, "pick_reach_true": true, "pick_reach_pred": true, "n_place_more": 0, "pick_place_more": false, "n_lift_end": 0, "n_grasp_end": 0, "verdict": "pick reaches subgoal"}
+{"kind": "control", "step": 15, "index": 0, "placed": 0, "grasp": false, "lifted": false, "k": 32, "pick_true": 0.917, "best_true": 0.92, "regret": 0.003, "pick_rank_true": 20, "wm_rank_of_true_best": 23, "spearman": -0.463, "n_reach_true": 32, "n_reach_pred": 32, "pick_reach_true": true, "pick_reach_pred": true, "n_place_more": 0, "pick_place_more": false, "n_lift_end": 32, "n_grasp_end": 32, "verdict": "pick reaches subgoal"}
+DONE 27.9 s
+EXIT=0

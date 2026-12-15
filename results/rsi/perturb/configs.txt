@@ -1,0 +1,4 @@
+{"candidates":32,"generate":16,"execute":1,"graphs":true,"tau":0.5,"timeout":64,"temp":0.5,"agg":"max","pix_noise":4,"pix_seed":1}
+{"candidates":32,"generate":16,"execute":1,"graphs":true,"tau":0.5,"timeout":64,"temp":0.5,"agg":"max","pix_noise":4,"pix_seed":2}
+{"candidates":32,"generate":16,"execute":1,"graphs":true,"tau":0.5,"timeout":64,"pix_noise":4,"pix_seed":1}
+{"candidates":32,"generate":16,"execute":1,"graphs":true,"tau":0.5,"timeout":64,"pix_noise":4,"pix_seed":2}

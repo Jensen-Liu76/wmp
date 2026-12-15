@@ -1,0 +1,2 @@
+{"candidates":32,"generate":16,"execute":1,"graphs":true,"tau":0.5,"timeout":64,"temp":0.5,"agg":"max","consensus":4}
+{"candidates":32,"generate":16,"execute":1,"graphs":true,"tau":0.5,"timeout":24,"temp":0.5,"agg":"max"}
